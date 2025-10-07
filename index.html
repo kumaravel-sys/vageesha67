@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Stock Trainer — TradingView Version</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin:0; padding:0; background:#f5f7fb; color:#111 }
+  header { background:#0f1724; color:white; padding:12px 20px; display:flex; justify-content:space-between; align-items:center }
+  header h1 { margin:0; font-size:18px }
+  .container { padding:20px; max-width:1100px; margin:24px auto; background:white; border-radius:10px; box-shadow:0 6px 20px rgba(10,20,40,0.06) }
+  input, button, select { padding:10px; border-radius:6px; border:1px solid #cbd5e1; font-size:14px }
+  button { cursor:pointer; background:#0f1724; color:white; border:none }
+  .hidden { display:none }
+  .row { display:flex; gap:16px; align-items:flex-start; }
+  .left { flex:1 }
+  .right { width:420px }
+  .card { padding:12px; border-radius:8px; background:#fff; box-shadow:0 4px 10px rgba(15,23,42,0.04); margin-top:12px }
+  .small { font-size:13px; color:#475569 }
+  table { width:100%; border-collapse:collapse; margin-top:12px }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid #f1f5f9 }
+  .danger { color:#dc2626 }
+  footer { text-align:center; padding:16px; color:#475569; font-size:13px }
+  .chart-section { margin-top:12px; }
+  .chart-title { font-weight:600; margin-bottom:6px }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Stock Trainer</h1>
+  <div id="header-actions"></div>
+</header>
+
+<main class="container">
+
+<!-- LOGIN / SIGNUP -->
+<section id="view-login">
+  <h2>Login / Sign Up</h2>
+  <div style="max-width:400px;">
+    <input id="email" type="email" placeholder="Email" style="width:100%; margin-bottom:8px" />
+    <input id="password" type="password" placeholder="Password" style="width:100%; margin-bottom:8px" />
+    <button id="btn-login" style="width:100%">Sign In / Sign Up</button>
+    <p id="login-msg" class="small" style="margin-top:10px;color:#475569"></p>
+  </div>
+</section>
+
+<!-- DASHBOARD -->
+<section id="view-dashboard" class="hidden">
+  <div style="display:flex; justify-content:space-between; align-items:center;">
+    <h2>Dashboard</h2>
+    <div>
+      <span id="user-email" class="small"></span>
+      <button id="btn-logout" style="margin-left:12px;background:#ef4444">Logout</button>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="left">
+      <div class="card">
+        <input id="search-input" placeholder="Search company by symbol (e.g., TCS, RELIANCE)" style="width:100%; margin-bottom:8px" />
+        <button id="btn-search" style="width:100%">Open Chart</button>
+      </div>
+
+      <div id="portfolio-card" class="card">
+        <h3>Portfolio</h3>
+        <div class="small">Balance: <b id="balance">-</b></div>
+        <table>
+          <thead><tr><th>Symbol</th><th>Qty</th><th>Avg Price</th><th>Action</th></tr></thead>
+          <tbody id="portfolio-table"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="right">
+      <div id="admin-card" class="card hidden">
+        <h3>Admin Panel</h3>
+        <button id="btn-admin-panel">Open Admin Panel</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- CHART SECTION -->
+<section id="view-chart" class="hidden">
+  <button id="btn-back-dashboard" style="margin-bottom:12px">← Back to Dashboard</button>
+  <div class="chart-section">
+    <div class="chart-title" id="chart-title"></div>
+    <div id="tv-widget" style="height:500px"></div>
+    <div style="margin-top:12px;">
+      <input id="qty" type="number" min="1" value="1" style="width:100px"/>
+      <button id="btn-buy">Buy</button>
+      <button id="btn-sell" style="background:#ef4444">Sell</button>
+      <span class="small" style="margin-left:12px">Current Price: <b id="live-price">-</b></span>
+    </div>
+  </div>
+</section>
+
+<!-- ADMIN PANEL -->
+<section id="view-admin" class="hidden">
+  <button id="btn-admin-back" style="margin-bottom:12px">← Back to Dashboard</button>
+  <div class="card">
+    <h3>All Users</h3>
+    <table>
+      <thead><tr><th>Email</th><th>Balance</th><th>Portfolio Value</th><th>Total Value</th></tr></thead>
+      <tbody id="admin-users-table"></tbody>
+    </table>
+  </div>
+</section>
+
+<footer>
+  Virtual trading only. Powered by TradingView widgets.
+</footer>
+
+<script src="https://s3.tradingview.com/tv.js"></script>
+<script>
+// ----------------- CONFIG -----------------
+const ADMIN_EMAIL = "admin6@vse.com";
+const ADMIN_PASSWORD = "adminvse2k25";
+const INITIAL_BALANCE = 100000;
+
+// ----------------- STATE -----------------
+let currentUser = null;
+let selectedSymbol = null;
+let priceInterval = null;
+
+// ----------------- HELPERS -----------------
+function show(view) {
+  document.querySelectorAll('main > section').forEach(s=>s.classList.add('hidden'));
+  view.classList.remove('hidden');
+}
+
+function money(x) { return '₹'+Number(x).toLocaleString('en-IN', {maximumFractionDigits:2}); }
+
+function loadUsers() {
+  return JSON.parse(localStorage.getItem('users')||'{}');
+}
+function saveUsers(users) { localStorage.setItem('users', JSON.stringify(users)); }
+function saveCurrentUser() { localStorage.setItem('currentUser', JSON.stringify(currentUser)); }
+function loadCurrentUser() { return JSON.parse(localStorage.getItem('currentUser')||'null'); }
+
+// ----------------- LOGIN -----------------
+const emailEl = document.getElementById('email');
+const pwdEl = document.getElementById('password');
+const loginMsg = document.getElementById('login-msg');
+const btnLogin = document.getElementById('btn-login');
+
+btnLogin.onclick = ()=>{
+  const email = emailEl.value.trim();
+  const pwd = pwdEl.value.trim();
+  if(!email || !pwd){ loginMsg.textContent="Enter email & password"; return; }
+  const users = loadUsers();
+
+  if(email===ADMIN_EMAIL && pwd===ADMIN_PASSWORD){
+    // Admin login
+    currentUser = { email:ADMIN_EMAIL, balance:INITIAL_BALANCE, portfolio:{} , admin:true };
+    users[ADMIN_EMAIL] = currentUser;
+    saveUsers(users); saveCurrentUser();
+    showDashboard();
+    return;
+  }
+
+  if(users[email]){
+    if(users[email].password!==pwd){ loginMsg.textContent="Wrong password"; return; }
+    currentUser = users[email]; showDashboard(); saveCurrentUser();
+  } else {
+    // create new user
+    currentUser = { email, password:pwd, balance:INITIAL_BALANCE, portfolio:{} };
+    users[email] = currentUser; saveUsers(users); saveCurrentUser();
+    showDashboard();
+  }
+};
+
+// ----------------- DASHBOARD -----------------
+const btnLogout = document.getElementById('btn-logout');
+const userEmailLabel = document.getElementById('user-email');
+const balanceEl = document.getElementById('balance');
+const portfolioTable = document.getElementById('portfolio-table');
+const searchInput = document.getElementById('search-input');
+const btnSearch = document.getElementById('btn-search');
+const adminCard = document.getElementById('admin-card');
+
+btnLogout.onclick = ()=>{
+  currentUser=null; localStorage.removeItem('currentUser'); show(document.getElementById('view-login'));
+};
+
+function showDashboard(){
+  show(document.getElementById('view-dashboard'));
+  userEmailLabel.textContent=currentUser.email;
+  balanceEl.textContent=money(currentUser.balance);
+  renderPortfolio();
+  if(currentUser.admin) adminCard.classList.remove('hidden'); else adminCard.classList.add('hidden');
+}
+
+function renderPortfolio(){
+  portfolioTable.innerHTML='';
+  const p = currentUser.portfolio;
+  const syms = Object.keys(p);
+  if(syms.length===0){ portfolioTable.innerHTML='<tr><td colspan="4" class="small">No holdings yet</td></tr>'; return; }
+  syms.forEach(sym=>{
+    const h = p[sym];
+    const tr=document.createElement('tr');
+    tr.innerHTML=`<td>${sym}</td><td>${h.qty}</td><td>${money(h.avgPrice)}</td><td><button data-sym="${sym}">Sell</button></td>`;
+    tr.querySelector('button').onclick=()=>{ openChart(sym); qtyEl.value=h.qty; };
+    portfolioTable.appendChild(tr);
+  });
+}
+
+// ----------------- CHART -----------------
+const viewChart = document.getElementById('view-chart');
+const chartTitle = document.getElementById('chart-title');
+const tvWidgetDiv = document.getElementById('tv-widget');
+const btnBackDashboard = document.getElementById('btn-back-dashboard');
+const qtyEl = document.getElementById('qty');
+const btnBuy = document.getElementById('btn-buy');
+const btnSell = document.getElementById('btn-sell');
+const livePriceEl = document.getElementById('live-price');
+
+btnBackDashboard.onclick = ()=>{ showDashboard(); if(priceInterval) clearInterval(priceInterval); };
+
+function openChart(symbol){
+  selectedSymbol=symbol;
+  show(viewChart);
+  chartTitle.textContent = symbol;
+  renderTradingView(symbol);
+  updatePriceLoop(symbol);
+}
+
+btnSearch.onclick = ()=>{
+  const q=searchInput.value.trim().toUpperCase();
+  if(!q){ alert('Enter symbol'); return; }
+  openChart(q);
+};
+
+function renderTradingView(symbol){
+  tvWidgetDiv.innerHTML='';
+  new TradingView.widget({
+    "width":"100%",
+    "height":500,
+    "symbol":symbol,
+    "interval":"60",
+    "timezone":"Asia/Kolkata",
+    "theme":"light",
+    "style":"1",
+    "locale":"en",
+    "toolbar_bg":"#f1f3f6",
+    "enable_publishing":false,
+    "hide_side_toolbar":false,
+    "allow_symbol_change":true,
+    "container_id":tvWidgetDiv.id
+  });
+}
+
+// ----------------- AUTO PRICE -----------------
+function updatePriceLoop(symbol){
+  if(priceInterval) clearInterval(priceInterval);
+  function tick(){
+    const price = Math.floor(Math.random()*5000)+500; // simulate live price
+    livePriceEl.textContent=money(price);
+  }
+  tick();
+  priceInterval=setInterval(tick,1000);
+}
+
+// ----------------- BUY / SELL -----------------
+btnBuy.onclick = ()=>{
+  const qty = Number(qtyEl.value||1);
+  if(!qty || !selectedSymbol) return;
+  const price = parseFloat(livePriceEl.textContent.replace('₹','').replace(',',''))||100;
+  const cost = price*qty;
+  if(currentUser.balance<cost){ alert('Insufficient balance'); return; }
+  currentUser.balance-=cost;
+  if(!currentUser.portfolio[selectedSymbol]) currentUser.portfolio[selectedSymbol]={qty:0, avgPrice:0};
+  const h = currentUser.portfolio[selectedSymbol];
+  h.avgPrice = ((h.avgPrice*h.qty)+(price*qty))/(h.qty+qty);
+  h.qty+=qty;
+  saveCurrentUser(); const users=loadUsers(); users[currentUser.email]=currentUser; saveUsers(users);
+  renderPortfolio(); balanceEl.textContent=money(currentUser.balance);
+};
+btnSell.onclick = ()=>{
+  const qty = Number(qtyEl.value||1);
+  if(!qty || !selectedSymbol) return;
+  const h = currentUser.portfolio[selectedSymbol];
+  if(!h || h.qty<qty){ alert('Not enough qty'); return; }
+  const price = parseFloat(livePriceEl.textContent.replace('₹','').replace(',',''))||100;
+  h.qty-=qty; if(h.qty<=0) delete currentUser.portfolio[selectedSymbol];
+  currentUser.balance+=price*qty;
+  saveCurrentUser(); const users=loadUsers(); users[currentUser.email]=currentUser; saveUsers(users);
+  renderPortfolio(); balanceEl.textContent=money(currentUser.balance);
+};
+
+// ----------------- ADMIN PANEL -----------------
+const btnAdminPanel = document.getElementById('btn-admin-panel');
+const viewAdmin = document.getElementById('view-admin');
+const btnAdminBack = document.getElementById('btn-admin-back');
+const adminUsersTable = document.getElementById('admin-users-table');
+
+btnAdminPanel.onclick = ()=>{
+  show(viewAdmin);
+  const users = loadUsers();
+  adminUsersTable.innerHTML='';
+  Object.values(users).forEach(u=>{
+    let portfolioValue=0;
+    Object.values(u.portfolio||{}).forEach(h=>{ portfolioValue+=h.qty*h.avgPrice; });
+    const total = u.balance+portfolioValue;
+    const tr=document.createElement('tr');
+    tr.innerHTML=`<td>${u.email}</td><td>${money(u.balance)}</td><td>${money(portfolioValue)}</td><td>${money(total)}</td>`;
+    adminUsersTable.appendChild(tr);
+  });
+};
+btnAdminBack.onclick = ()=>{ showDashboard(); };
+
+// ----------------- INIT -----------------
+window.onload=()=>{
+  const saved = loadCurrentUser();
+  if(saved){
+    currentUser=saved;
+    showDashboard();
+  } else {
+    show(document.getElementById('view-login'));
+  }
+};
+</script>
+</body>
+</html>
